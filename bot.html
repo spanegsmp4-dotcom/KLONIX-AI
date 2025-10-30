@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <center>
+  <title>KLONIX:AI</title>
+  <style>
+    body{font-family:Inter,system-ui,Arial;margin:0;background:#f6f7fb;color:#111}
+    .app{max-width:800px;margin:36px auto;background:#fff;border-radius:12px;box-shadow:0 6px 24px rgba(20,20,40,0.08);overflow:hidden}
+    header{padding:18px;border-bottom:1px solid #eef2f8}
+    .messages{height:420px;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:12px}
+    .msg{max-width:78%;padding:12px 14px;border-radius:10px}
+    .user{align-self:flex-end;background:#e6f4ff}
+    .bot{align-self:flex-start;background:#f1f3f7}
+    footer{display:flex;gap:8px;padding:12px;border-top:1px solid #eef2f8}
+    input[type=text]{flex:1;padding:10px;border-radius:8px;border:1px solid #dfe7f3}
+    button{padding:10px 12px;border-radius:8px;border:0;background:#2563eb;color:#fff;cursor:pointer}
+    small{display:block;color:#666;margin-top:6px}
+    .controls{display:flex;gap:8px;align-items:center}
+    textarea{width:100%;height:62px;border-radius:8px;border:1px solid #dfe7f3;padding:8px}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h2>KLONIX:AI</h2>
+      <small>Mode: <strong id="modeLabel">Rule-based (offline)</strong></small>
+    </header>
+
+    <div class="messages" id="messages"></div>
+
+    <div style="padding:12px">
+      <label for="apikey">OpenAI API Key (optional):</label>
+      <input id="apikey" type="text" placeholder="sk-... (kosongkan kalau tidak pakai)" />
+      <small>Jika Anda memasukkan API key, chat akan menggunakan OpenAI API. Kunci tidak disimpan ke server.</small>
+    </div>
+
+    <footer>
+      <input id="input" type="text" placeholder="Ketik pesan..." />
+      <div class="controls">
+        <button id="sendBtn">Kirim</button>
+        <button id="clearBtn" style="background:#6b7280">Clear</button>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    // Simple single-file "AI" that supports two modes:
+    // 1) Rule-based offline responses (keyword matching)
+    // 2) If the user pastes an OpenAI API key, it will call OpenAI's chat completion endpoint
+
+    const messagesEl = document.getElementById('messages');
+    const inputEl = document.getElementById('input');
+    const sendBtn = document.getElementById('sendBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const apikeyEl = document.getElementById('apikey');
+    const modeLabel = document.getElementById('modeLabel');
+
+    function addMessage(text, who='bot'){
+      const d = document.createElement('div');
+      d.className = 'msg ' + (who === 'user' ? 'user' : 'bot');
+      d.textContent = text;
+      messagesEl.appendChild(d);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    function ruleBasedReply(text){
+      const t = text.toLowerCase();
+      // Simple keyword-based rules
+      if(/^(hai|halo|hello|hi)\b/.test(t)) return 'Halo! Ada yang bisa saya bantu?';
+      if(t.includes('nama')) return 'Saya adalah chatbot sederhana—bisa dipakai sebagai contoh AI.';
+      if(t.includes('cara') && t.includes('buat')) return 'Untuk membuat AI, biasa pakai bahasa pemrograman seperti Python atau JavaScript, plus model ML atau API.';
+      if(t.includes('terima kasih') || t.includes('makasih')) return 'Sama-sama! Senang bisa membantu.';
+      if(t.includes('apa') && t.includes('kamu')) return 'Saya program yang menjawab pertanyaan sederhana. Ingin yang lebih canggih? tempel API key OpenAI.';
+      if(t.includes('kode') || t.includes('coding')) return 'Saya bisa kasih contoh kode. Mau versi JavaScript (browser) atau Python (server)?';
+      // fallback: small generative-ish using templates
+      const templates = [
+        'Menarik — bisa jelaskan lebih rinci?',
+        'Hmm.. saya sedang belajar. Bisa jelaskan lagi dengan kata lain?',
+        'Baik, saya akan coba bantu: apa tujuanmu dengan ini?'
+      ];
+      return templates[Math.floor(Math.random()*templates.length)];
+    }
+
+    async function callOpenAI(message){
+      const key = apikeyEl.value.trim();
+      if(!key) throw new Error('No API key');
+
+      // IMPORTANT: This example calls OpenAI directly from the browser which exposes your key to the client environment.
+      // For production, proxy the request through your own backend to keep the key secret.
+
+      const body = {
+        model: 'gpt-4o-mini',
+        messages: [{role:'user', content: message}],
+        temperature: 0.6,
+        max_tokens: 600
+      };
+
+      const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
+        body: JSON.stringify(body)
+      });
+      if(!resp.ok){
+        const t = await resp.text();
+        throw new Error('OpenAI API error: ' + resp.status + '\n' + t);
+      }
+      const j = await resp.json();
+      // safe access
+      const reply = j?.choices?.[0]?.message?.content || (j?.choices?.[0]?.text) || 'No reply';
+      return reply.trim();
+    }
+
+    sendBtn.addEventListener('click', async ()=>{
+      const text = inputEl.value.trim();
+      if(!text) return;
+      addMessage(text, 'user');
+      inputEl.value = '';
+
+      const key = apikeyEl.value.trim();
+      if(key){
+        modeLabel.textContent = 'OpenAI API (online)';
+        addMessage('Menjawab... (menggunakan OpenAI)', 'bot');
+        try{
+          const r = await callOpenAI(text);
+          // remove last bot "Menjawab..."
+          messagesEl.removeChild(messagesEl.lastChild);
+          addMessage(r, 'bot');
+        }catch(err){
+          messagesEl.removeChild(messagesEl.lastChild);
+          addMessage('Gagal pakai OpenAI: ' + err.message + '\nMencoba mode offline...', 'bot');
+          addMessage(ruleBasedReply(text), 'bot');
+        }
+      } else {
+        modeLabel.textContent = 'Rule-based (offline)';
+        const reply = ruleBasedReply(text);
+        addMessage(reply, 'bot');
+      }
+    });
+
+    clearBtn.addEventListener('click', ()=>{
+      messagesEl.innerHTML = '';
+    });
+
+    // allow Enter to send
+    inputEl.addEventListener('keydown', (e)=>{
+      if(e.key === 'Enter') sendBtn.click();
+    });
+
+    // starter message
+    addMessage('Halo! Ini contoh AI sederhana. Ketik pesan dan tekan Kirim. Sisipkan OpenAI API key untuk pakai model nyata.', 'bot');
+  </script>
+  <center>
+</body>
+</html>
